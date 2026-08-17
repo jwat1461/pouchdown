@@ -5,13 +5,25 @@ Run:  python -m unittest test_pouchdown -v
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
-import pouchdown as pd
+# The app ships as .pyw so double-clicking it opens the GUI with no console.
+# Windows registers .pyw as a source suffix but other platforms do not, so
+# load it by path rather than relying on `import pouchdown` finding it.
+_APP_PATH = Path(__file__).resolve().with_name("pouchdown.pyw")
+_spec = importlib.util.spec_from_loader(
+    "pouchdown", SourceFileLoader("pouchdown", str(_APP_PATH))
+)
+pd = importlib.util.module_from_spec(_spec)
+sys.modules["pouchdown"] = pd
+_spec.loader.exec_module(pd)
 
 TZ = pd.FALLBACK_EASTERN  # deterministic, no tzdata dependency
 SCHEDULE = pd.parse_schedule(pd.SEED_SCHEDULE)
@@ -28,42 +40,47 @@ def entry(ts: str, kind: str = "pouch", entry_id: int = 0) -> pd.Entry:
 
 class PhaseLookupTests(unittest.TestCase):
     def test_first_day_of_schedule(self):
-        phase = pd.phase_for_date(SCHEDULE, date(2026, 8, 17))
+        phase = pd.phase_for_date(SCHEDULE, date(2026, 1, 1))
         self.assertIsNotNone(phase)
         self.assertEqual(phase.name, "Phase 1")
         self.assertEqual(phase.cap, 12)
         self.assertEqual(phase.strength, "12mg")
 
     def test_end_date_is_inclusive_and_next_day_rolls_over(self):
-        last = pd.phase_for_date(SCHEDULE, date(2026, 8, 23))
-        first_of_next = pd.phase_for_date(SCHEDULE, date(2026, 8, 24))
+        last = pd.phase_for_date(SCHEDULE, date(2026, 1, 7))
+        first_of_next = pd.phase_for_date(SCHEDULE, date(2026, 1, 8))
         self.assertEqual(last.name, "Phase 1")
         self.assertEqual(last.cap, 12)
         self.assertEqual(first_of_next.name, "Phase 2")
         self.assertEqual(first_of_next.cap, 9)
 
     def test_strength_drop_keeps_its_own_cap(self):
-        phase = pd.phase_for_date(SCHEDULE, date(2026, 9, 14))
+        phase = pd.phase_for_date(SCHEDULE, date(2026, 1, 29))
         self.assertEqual((phase.name, phase.strength, phase.cap), ("Phase 4", "3mg", 7))
 
     def test_date_before_the_schedule_has_no_phase(self):
-        self.assertIsNone(pd.phase_for_date(SCHEDULE, date(2026, 8, 16)))
+        self.assertIsNone(pd.phase_for_date(SCHEDULE, date(2025, 12, 31)))
 
     def test_quit_phase_is_open_ended_with_zero_cap(self):
-        for day in (date(2026, 10, 5), date(2026, 12, 25), date(2030, 1, 1)):
+        for day in (date(2026, 2, 19), date(2026, 12, 25), date(2030, 1, 1)):
             phase = pd.phase_for_date(SCHEDULE, day)
             self.assertEqual(phase.name, "QUIT", day)
             self.assertEqual(phase.cap, 0)
             self.assertIsNone(phase.strength)
 
     def test_quit_date_is_derived_from_the_schedule(self):
-        self.assertEqual(pd.quit_date(SCHEDULE), date(2026, 10, 5))
+        self.assertEqual(pd.quit_date(SCHEDULE), date(2026, 2, 19))
 
     def test_every_seed_day_is_covered_with_no_gaps(self):
-        day = date(2026, 8, 17)
-        while day <= date(2026, 10, 5):
+        day = date(2026, 1, 1)
+        while day <= date(2026, 2, 19):
             self.assertIsNotNone(pd.phase_for_date(SCHEDULE, day), day)
             day += timedelta(days=1)
+
+    def test_seed_caps_only_ever_step_down(self):
+        caps = [phase.cap for phase in SCHEDULE]
+        self.assertEqual(caps, sorted(caps, reverse=True))
+        self.assertEqual(caps[-1], 0)
 
 
 class DayBucketTests(unittest.TestCase):
@@ -164,34 +181,35 @@ class CapColorTests(unittest.TestCase):
 
 class CountdownTests(unittest.TestCase):
     def test_days_until_next_phase(self):
-        days, nxt = pd.days_until_next_phase(SCHEDULE, date(2026, 8, 17))
+        days, nxt = pd.days_until_next_phase(SCHEDULE, date(2026, 1, 1))
         self.assertEqual(days, 7)
         self.assertEqual(nxt.name, "Phase 2")
 
     def test_day_before_a_change(self):
-        days, nxt = pd.days_until_next_phase(SCHEDULE, date(2026, 10, 4))
+        days, nxt = pd.days_until_next_phase(SCHEDULE, date(2026, 2, 18))
         self.assertEqual(days, 1)
         self.assertEqual(nxt.name, "QUIT")
 
     def test_no_next_phase_once_quit(self):
-        self.assertIsNone(pd.days_until_next_phase(SCHEDULE, date(2026, 10, 5)))
+        self.assertIsNone(pd.days_until_next_phase(SCHEDULE, date(2026, 2, 19)))
 
     def test_days_until_quit_day(self):
-        self.assertEqual(pd.days_between(date(2026, 8, 17), date(2026, 10, 5)), 49)
-        self.assertEqual(pd.days_between(date(2026, 10, 4), date(2026, 10, 5)), 1)
-        self.assertEqual(pd.days_between(date(2026, 10, 5), date(2026, 10, 5)), 0)
+        self.assertEqual(pd.days_between(date(2026, 1, 1), date(2026, 2, 19)), 49)
+        self.assertEqual(pd.days_between(date(2026, 2, 18), date(2026, 2, 19)), 1)
+        self.assertEqual(pd.days_between(date(2026, 2, 19), date(2026, 2, 19)), 0)
 
 
 class QuitCounterTests(unittest.TestCase):
-    QUIT = date(2026, 10, 5)
+    QUIT = date(2026, 2, 19)
 
     def test_days_since_quit(self):
         self.assertEqual(pd.days_since_quit(self.QUIT, self.QUIT), 0)
-        self.assertEqual(pd.days_since_quit(date(2026, 10, 15), self.QUIT), 10)
+        self.assertEqual(pd.days_since_quit(date(2026, 3, 1), self.QUIT), 10)
 
     def test_slip_does_not_reset_days_since_quit(self):
-        entries = [entry("2026-10-14 18:00", "slip")]  # 14:00 local on the 14th
-        today = date(2026, 10, 20)
+        # The whole point: a slip moves one counter, never the other.
+        entries = [entry("2026-02-28 18:00", "slip")]  # 13:00 local on the 28th
+        today = date(2026, 3, 6)
         self.assertEqual(pd.days_since_quit(today, self.QUIT), 15)
         self.assertEqual(
             pd.days_since_last_slip(today, self.QUIT, pd.last_slip_day(entries, TZ)), 6
@@ -199,18 +217,18 @@ class QuitCounterTests(unittest.TestCase):
 
     def test_days_since_last_slip_uses_the_most_recent_slip(self):
         entries = [
-            entry("2026-10-07 18:00", "slip"),
-            entry("2026-10-12 18:00", "slip"),
+            entry("2026-02-21 18:00", "slip"),
+            entry("2026-02-26 18:00", "slip"),
         ]
-        self.assertEqual(pd.last_slip_day(entries, TZ), date(2026, 10, 12))
+        self.assertEqual(pd.last_slip_day(entries, TZ), date(2026, 2, 26))
         self.assertEqual(
-            pd.days_since_last_slip(date(2026, 10, 20), self.QUIT, pd.last_slip_day(entries, TZ)),
+            pd.days_since_last_slip(date(2026, 3, 6), self.QUIT, pd.last_slip_day(entries, TZ)),
             8,
         )
 
     def test_no_slips_falls_back_to_the_quit_date(self):
         self.assertEqual(
-            pd.days_since_last_slip(date(2026, 10, 20), self.QUIT, pd.last_slip_day([], TZ)), 15
+            pd.days_since_last_slip(date(2026, 3, 6), self.QUIT, pd.last_slip_day([], TZ)), 15
         )
 
     def test_baseline_average_uses_the_week_before_quitting(self):
@@ -271,6 +289,31 @@ class ScheduleLoadingTests(unittest.TestCase):
         phases, warning = pd.load_schedule(path)
         self.assertIsNone(warning)
         self.assertEqual(pd.phase_for_date(phases, date(2026, 9, 1)).cap, 4)
+
+    def test_seed_file_is_written_in_the_documented_form(self):
+        path = self.dir / "schedule.json"
+        pd.load_schedule(path)
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIsInstance(raw, dict)
+        self.assertIn("_readme", raw)
+        self.assertIn("README", raw["_readme"])
+        self.assertEqual(pd.parse_schedule(raw), SCHEDULE)
+
+    def test_document_form_carries_a_readme_note(self):
+        # JSON has no comments, so an object wrapper is how the file explains
+        # itself. Both forms must parse to the same thing.
+        wrapped = {"_readme": "anything at all", "phases": pd.SEED_SCHEDULE}
+        self.assertEqual(pd.parse_schedule(wrapped), SCHEDULE)
+        self.assertEqual(pd.parse_schedule(pd.SEED_SCHEDULE), SCHEDULE)
+
+    def test_object_without_phases_key_is_rejected(self):
+        with self.assertRaises(pd.ScheduleError):
+            pd.parse_schedule({"_readme": "no phases here"})
+
+    def test_seed_dates_are_a_generic_example_not_a_real_taper(self):
+        # The committed schedule must not ship somebody's actual quit date.
+        self.assertEqual(SCHEDULE[0].start, date(2026, 1, 1))
+        self.assertEqual(pd.quit_date(SCHEDULE), date(2026, 2, 19))
 
     def test_overlapping_phases_are_rejected(self):
         with self.assertRaises(pd.ScheduleError):
@@ -346,8 +389,8 @@ class StoreTests(unittest.TestCase):
 
 class ViewStateTests(unittest.TestCase):
     def test_taper_day_view(self):
-        entries = [entry("2026-08-17 18:00"), entry("2026-08-17 20:00")]
-        now = utc("2026-08-17 22:00").astimezone(TZ)
+        entries = [entry("2026-01-01 18:00"), entry("2026-01-01 20:00")]
+        now = utc("2026-01-01 22:00").astimezone(TZ)
         view = pd.build_view(entries, SCHEDULE, now.date(), now, TZ)
         self.assertFalse(view.quit_mode)
         self.assertEqual(view.count, 2)
@@ -356,18 +399,18 @@ class ViewStateTests(unittest.TestCase):
         self.assertEqual(view.days_to_quit, 49)
         self.assertEqual(view.next_phase[0], 7)
         self.assertEqual(len(view.strip), 7)
-        self.assertEqual(view.strip[-1].day, date(2026, 8, 17))
+        self.assertEqual(view.strip[-1].day, date(2026, 1, 1))
         self.assertEqual(view.strip[0].cap, None)  # before the schedule starts
 
     def test_over_cap_shows_red_and_still_reports_the_truth(self):
-        entries = [entry(f"2026-10-01 1{n}:00") for n in range(4)]  # 4 on a cap-2 day
-        now = utc("2026-10-01 22:00").astimezone(TZ)
+        entries = [entry(f"2026-02-15 1{n}:00") for n in range(4)]  # 4 on a cap-2 day
+        now = utc("2026-02-15 22:00").astimezone(TZ)
         view = pd.build_view(entries, SCHEDULE, now.date(), now, TZ)
         self.assertEqual((view.count, view.cap, view.color), (4, 2, pd.RED))
 
     def test_quit_mode_view(self):
-        entries = [entry("2026-10-10 18:00", "slip")]
-        now = utc("2026-10-15 18:00").astimezone(TZ)
+        entries = [entry("2026-02-24 18:00", "slip")]
+        now = utc("2026-03-01 18:00").astimezone(TZ)
         view = pd.build_view(entries, SCHEDULE, now.date(), now, TZ)
         self.assertTrue(view.quit_mode)
         self.assertEqual(view.days_quit, 10)

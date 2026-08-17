@@ -32,18 +32,29 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "pouchdown.db"
 SCHEDULE_PATH = BASE_DIR / "schedule.json"
 
+SCHEDULE_README = (
+    "Example taper. Replace these dates with your own - see README.md. "
+    "Caps come only from this file; the first cap-0 phase is your quit day."
+)
+
+# A generic example, not anybody's real taper: nine phases stepping the cap
+# down 12 -> 9 -> 7 -> 5 -> 3 -> 2 -> 1 while the strength drops 12mg -> 9mg
+# -> 3mg, then quit. Written to schedule.json on first run, and used as the
+# fallback when that file is missing or unreadable. Edit the JSON, not this.
 SEED_SCHEDULE: list[dict] = [
-    {"name": "Phase 1", "start": "2026-08-17", "end": "2026-08-23", "strength": "12mg", "cap": 12},
-    {"name": "Phase 2", "start": "2026-08-24", "end": "2026-08-30", "strength": "12mg", "cap": 9},
-    {"name": "Phase 3", "start": "2026-08-31", "end": "2026-09-06", "strength": "9mg", "cap": 9},
-    {"name": "Phase 3b", "start": "2026-09-07", "end": "2026-09-13", "strength": "9mg", "cap": 7},
-    {"name": "Phase 4", "start": "2026-09-14", "end": "2026-09-20", "strength": "3mg", "cap": 7},
-    {"name": "Phase 4b", "start": "2026-09-21", "end": "2026-09-27", "strength": "3mg", "cap": 5},
-    {"name": "Phase 5", "start": "2026-09-28", "end": "2026-09-30", "strength": "3mg", "cap": 3},
-    {"name": "Phase 5b", "start": "2026-10-01", "end": "2026-10-02", "strength": "3mg", "cap": 2},
-    {"name": "Phase 5c", "start": "2026-10-03", "end": "2026-10-04", "strength": "3mg", "cap": 1},
-    {"name": "QUIT", "start": "2026-10-05", "end": None, "strength": None, "cap": 0},
+    {"name": "Phase 1", "start": "2026-01-01", "end": "2026-01-07", "strength": "12mg", "cap": 12},
+    {"name": "Phase 2", "start": "2026-01-08", "end": "2026-01-14", "strength": "12mg", "cap": 9},
+    {"name": "Phase 3", "start": "2026-01-15", "end": "2026-01-21", "strength": "9mg", "cap": 9},
+    {"name": "Phase 3b", "start": "2026-01-22", "end": "2026-01-28", "strength": "9mg", "cap": 7},
+    {"name": "Phase 4", "start": "2026-01-29", "end": "2026-02-04", "strength": "3mg", "cap": 7},
+    {"name": "Phase 4b", "start": "2026-02-05", "end": "2026-02-11", "strength": "3mg", "cap": 5},
+    {"name": "Phase 5", "start": "2026-02-12", "end": "2026-02-14", "strength": "3mg", "cap": 3},
+    {"name": "Phase 5b", "start": "2026-02-15", "end": "2026-02-16", "strength": "3mg", "cap": 2},
+    {"name": "Phase 5c", "start": "2026-02-17", "end": "2026-02-18", "strength": "3mg", "cap": 1},
+    {"name": "QUIT", "start": "2026-02-19", "end": None, "strength": None, "cap": 0},
 ]
+
+SEED_DOCUMENT: dict = {"_readme": SCHEDULE_README, "phases": SEED_SCHEDULE}
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +200,16 @@ class Phase:
 
 
 def parse_schedule(raw: object) -> list[Phase]:
-    """Validate raw JSON data into a sorted, non-overlapping phase list."""
+    """Validate raw JSON data into a sorted, non-overlapping phase list.
+
+    Accepts either a bare list of phases or an object with a "phases" key,
+    which lets the file carry a "_readme" note next to the data - JSON has
+    no comments.
+    """
+    if isinstance(raw, dict):
+        if "phases" not in raw:
+            raise ScheduleError('schedule object has no "phases" key')
+        raw = raw["phases"]
     if not isinstance(raw, list) or not raw:
         raise ScheduleError("schedule must be a non-empty list of phases")
 
@@ -235,7 +255,7 @@ def load_schedule(path: Path = SCHEDULE_PATH) -> tuple[list[Phase], str | None]:
 
     if not path.exists():
         try:
-            path.write_text(json.dumps(SEED_SCHEDULE, indent=2) + "\n", encoding="utf-8")
+            path.write_text(json.dumps(SEED_DOCUMENT, indent=2) + "\n", encoding="utf-8")
         except OSError as exc:
             return seed, f"Could not write {path.name} ({exc}); using built-in schedule."
         return seed, f"Created {path.name} from the built-in schedule."
@@ -584,6 +604,31 @@ COLORS = {
 REFRESH_MS = 20_000
 
 
+def _report(message: str) -> None:
+    """Write to stderr if there is one. Under pythonw.exe sys.stderr is None."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        stream.write(message + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        pass  # a dead or closed stream is not worth crashing over
+
+
+def _fatal(message: str) -> None:
+    """Surface a startup failure. With no console, a dialog is the only way."""
+    _report(f"{APP_NAME}: {message}")
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)  # MB_ICONERROR
+    except (ImportError, AttributeError, OSError):
+        pass
+
+
 def _enable_dpi_awareness() -> None:
     """Ask Windows to stop bitmap-stretching us, so the big number stays sharp."""
     if sys.platform != "win32":
@@ -895,7 +940,9 @@ def _build_gui():  # imported lazily so the logic stays importable headless
             self.destroy()
 
         def report_callback_exception(self, exc, val, tb) -> None:
-            traceback.print_exception(exc, val, tb)
+            # Never print straight to stderr: under pythonw.exe there is none,
+            # and crashing in the error handler loses the error.
+            _report("".join(traceback.format_exception(exc, val, tb)))
             self.set_status(f"Unexpected error: {val}")
             messagebox.showerror(APP_NAME, f"Something went wrong:\n\n{val}")
 
@@ -908,7 +955,7 @@ def main() -> int:
     try:
         store = Store()
     except sqlite3.Error as exc:
-        print(f"{APP_NAME}: cannot open the database: {exc}", file=sys.stderr)
+        _fatal(f"Cannot open the database:\n\n{exc}")
         return 1
     notes.extend(store.notes)
     store.notes.clear()
@@ -917,7 +964,7 @@ def main() -> int:
     try:
         app_class = _build_gui()
     except ImportError as exc:  # tkinter missing from this Python
-        print(f"{APP_NAME}: tkinter is unavailable ({exc})", file=sys.stderr)
+        _fatal(f"tkinter is unavailable in this Python:\n\n{exc}")
         store.close()
         return 1
 
