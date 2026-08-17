@@ -1,0 +1,9 @@
+# Personal usage log - never publish this
+pouchdown.db
+pouchdown.db-journal
+pouchdown.db-wal
+pouchdown.db-shm
+pouchdown.db.corrupt-*
+
+__pycache__/
+*.py[cod]

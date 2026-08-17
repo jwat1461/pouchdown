@@ -1,0 +1,72 @@
+[
+  {
+    "name": "Phase 1",
+    "start": "2026-08-17",
+    "end": "2026-08-23",
+    "strength": "12mg",
+    "cap": 12
+  },
+  {
+    "name": "Phase 2",
+    "start": "2026-08-24",
+    "end": "2026-08-30",
+    "strength": "12mg",
+    "cap": 9
+  },
+  {
+    "name": "Phase 3",
+    "start": "2026-08-31",
+    "end": "2026-09-06",
+    "strength": "9mg",
+    "cap": 9
+  },
+  {
+    "name": "Phase 3b",
+    "start": "2026-09-07",
+    "end": "2026-09-13",
+    "strength": "9mg",
+    "cap": 7
+  },
+  {
+    "name": "Phase 4",
+    "start": "2026-09-14",
+    "end": "2026-09-20",
+    "strength": "3mg",
+    "cap": 7
+  },
+  {
+    "name": "Phase 4b",
+    "start": "2026-09-21",
+    "end": "2026-09-27",
+    "strength": "3mg",
+    "cap": 5
+  },
+  {
+    "name": "Phase 5",
+    "start": "2026-09-28",
+    "end": "2026-09-30",
+    "strength": "3mg",
+    "cap": 3
+  },
+  {
+    "name": "Phase 5b",
+    "start": "2026-10-01",
+    "end": "2026-10-02",
+    "strength": "3mg",
+    "cap": 2
+  },
+  {
+    "name": "Phase 5c",
+    "start": "2026-10-03",
+    "end": "2026-10-04",
+    "strength": "3mg",
+    "cap": 1
+  },
+  {
+    "name": "QUIT",
+    "start": "2026-10-05",
+    "end": null,
+    "strength": null,
+    "cap": 0
+  }
+]
